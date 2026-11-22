@@ -64,5 +64,21 @@
 	"craftcmd.mine.error.restricted": "Cannot break %s (mode, permissions or world border).",
 	"craftcmd.mine.error.out_of_range": "The target block is out of interaction range.",
 	"craftcmd.mine.error.changed": "The target block changed while it was being mined.",
-	"craftcmd.mine.error.timeout": "Mining %s timed out (the block may be protected or the server rejected it)."
+	"craftcmd.mine.error.timeout": "Mining %s timed out (the block may be protected or the server rejected it).",
+	"craftcmd.place.done": "Placed %s (%s %s %s)",
+	"craftcmd.place.error.empty_hand": "There is no block in your main hand to place.",
+	"craftcmd.place.error.not_block": "%s in your main hand is not a block and cannot be placed.",
+	"craftcmd.place.error.no_target": "No block is under the crosshair.",
+	"craftcmd.place.error.out_of_range": "The target block is out of interaction range.",
+	"craftcmd.place.error.disabled": "Block %s is not enabled in this world.",
+	"craftcmd.place.error.cooldown": "%s is still cooling down and cannot be placed yet.",
+	"craftcmd.place.error.world_border": "The target position (%s %s %s) is outside the world border.",
+	"craftcmd.place.error.outside_height": "The target position (%s %s %s) is outside the build height.",
+	"craftcmd.place.error.occupied": "The target position (%s %s %s) is occupied by %s and cannot be replaced.",
+	"craftcmd.place.error.no_space": "Cannot place %s at (%s %s %s): not enough space, wrong orientation, or the block is not allowed here.",
+	"craftcmd.place.error.no_support": "%s cannot be placed at (%s %s %s): it needs a supporting block.",
+	"craftcmd.place.error.blocked_by_entity": "The target position (%s %s %s) is blocked by the collision box of %s.",
+	"craftcmd.place.blocker.player": "you (%s)",
+	"craftcmd.place.error.interactive": "The click was handled by the target block %s (a screen may have opened) and %s was not placed.",
+	"craftcmd.place.error.failed": "Cannot place %s: the target position is not usable, or the server rejected the placement."
 }

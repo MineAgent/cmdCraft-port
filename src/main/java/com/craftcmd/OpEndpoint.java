@@ -14,8 +14,6 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.logging.Level;
-import java.util.logging.Logger;
 import net.minecraft.client.Minecraft;
 
 /**
@@ -37,14 +35,13 @@ import net.minecraft.client.Minecraft;
  */
 public final class OpEndpoint implements PathHandler {
 	public static final String PREFIX = "/op";
-	public static final String NAME = "Craft Command — 客户端容器操作 (合成/背包/熔炉/箱子/转向/食用/挖掘)";
+	public static final String NAME = "Craft Command — 客户端容器操作 (合成/背包/熔炉/箱子/转向/食用/挖掘/放置)";
 
 	/** What the provider's {@code GET /} index lists for this mod. */
 	public static final List<HttpdProvider.Endpoint> ENDPOINTS = List.of(
 			new HttpdProvider.Endpoint("GET", "/op/", "使用说明"),
 			new HttpdProvider.Endpoint("POST", "/op/", "执行命令 (text/plain, UTF-8)"));
 
-	private static final Logger LOG = Logger.getLogger("craftcmd");
 	private static final int MAX_BODY_BYTES = 16 * 1024;
 	/** How long to wait for the command to even reach the client thread. */
 	private static final long DISPATCH_WAIT_MS = 15_000L;
@@ -77,7 +74,7 @@ public final class OpEndpoint implements PathHandler {
 			respond(exchange, 413, "text/plain; charset=utf-8",
 					"request body too large (max " + MAX_BODY_BYTES + " bytes)\n");
 		} catch (Exception e) {
-			LOG.log(Level.WARNING, "request failed", e);
+			CraftCmdMod.LOGGER.warn("request failed", e);
 			respond(exchange, 500, "text/plain; charset=utf-8", "internal error: " + e + "\n");
 		}
 		// the provider closes the exchange
@@ -110,7 +107,7 @@ public final class OpEndpoint implements PathHandler {
 				client.execute(task);
 			}
 		} catch (RuntimeException e) {
-			LOG.log(Level.WARNING, "could not queue the command", e);
+			CraftCmdMod.LOGGER.warn("could not queue the command", e);
 			respond(exchange, 503, "text/plain; charset=utf-8", "could not queue the command: " + e + "\n");
 			return;
 		}

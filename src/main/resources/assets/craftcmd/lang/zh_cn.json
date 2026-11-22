@@ -64,5 +64,21 @@
 	"craftcmd.mine.error.restricted": "无法破坏 %s（当前模式、权限或世界边界不允许）。",
 	"craftcmd.mine.error.out_of_range": "目标方块已超出交互距离。",
 	"craftcmd.mine.error.changed": "目标方块在破坏过程中发生了变化。",
-	"craftcmd.mine.error.timeout": "破坏 %s 超时（方块可能受保护，或服务器拒绝了这次操作）。"
+	"craftcmd.mine.error.timeout": "破坏 %s 超时（方块可能受保护，或服务器拒绝了这次操作）。",
+	"craftcmd.place.done": "已放置 %s（%s %s %s）",
+	"craftcmd.place.error.empty_hand": "主手上没有可以放置的方块。",
+	"craftcmd.place.error.not_block": "主手上的 %s 不是方块，无法放置。",
+	"craftcmd.place.error.no_target": "没有瞄准任何方块。",
+	"craftcmd.place.error.out_of_range": "目标方块已超出交互距离。",
+	"craftcmd.place.error.disabled": "方块 %s 在当前世界未启用。",
+	"craftcmd.place.error.cooldown": "%s 还在冷却中，暂时不能放置。",
+	"craftcmd.place.error.world_border": "目标位置（%s %s %s）在世界边界外。",
+	"craftcmd.place.error.outside_height": "目标位置（%s %s %s）超出世界高度限制。",
+	"craftcmd.place.error.occupied": "目标位置（%s %s %s）被 %s 占据，无法替换。",
+	"craftcmd.place.error.no_space": "无法在（%s %s %s）放置 %s：空间不足、朝向不满足，或该方块不允许放在这里。",
+	"craftcmd.place.error.no_support": "%s 不能放在（%s %s %s）：缺少支撑方块。",
+	"craftcmd.place.error.blocked_by_entity": "目标位置（%s %s %s）被 %s 的碰撞箱占据。",
+	"craftcmd.place.blocker.player": "你（%s）",
+	"craftcmd.place.error.interactive": "点击被目标方块 %s 处理了（可能打开了界面），没有放下 %s。",
+	"craftcmd.place.error.failed": "无法放置 %s：目标位置不可用，或服务器拒绝了这次放置。"
 }

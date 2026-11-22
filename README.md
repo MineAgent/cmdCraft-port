@@ -2,7 +2,7 @@
 
 [![License: LGPL-3.0-only](https://img.shields.io/badge/license-LGPL--3.0--only-blue.svg)](LICENSE)
 
-**Minecraft 26.3**（Fabric）客户端操作接口：把合成、快捷栏、熔炉、箱子、转向、食用、挖掘这七件事，
+**Minecraft 26.3**（Fabric）客户端操作接口：把合成、快捷栏、熔炉、箱子、转向、食用、挖掘、放置这八件事，
 挂在 **MGHttpdProvider** 的共享 HTTP 服务（`127.0.0.1:3420`）的 `/op` 前缀下，用
 **一条 POST 请求** 完成。
 
@@ -23,6 +23,7 @@ curl -X POST --data-binary 'furnace put raw minecraft:raw_iron 8' http://127.0.0
 curl -X POST --data-binary 'chest get minecraft:iron_ingot 16' http://127.0.0.1:3420/op/
 curl -X POST --data-binary 'eat 3'                            http://127.0.0.1:3420/op/
 curl -X POST --data-binary 'mine'                             http://127.0.0.1:3420/op/
+curl -X POST --data-binary 'place'                            http://127.0.0.1:3420/op/
 curl http://127.0.0.1:3420/op/                                # 使用说明
 ```
 
@@ -51,6 +52,7 @@ craft stick 16
 | `look <yaw\|pitch> <角度>` | 转动视角 |
 | `eat [数量]` | 吃掉/喝掉主手上的可消耗物品 |
 | `mine` | 用当前手持物品挖掉准星瞄准的方块 |
+| `place` | 把主手上的方块放到准星瞄准的位置 |
 
 物品 ID 是命名空间 ID，省略命名空间时默认 `minecraft`：`craft crafting_table` 与
 `craft minecraft:crafting_table` 等价。
@@ -189,14 +191,45 @@ mine                 # 用当前主手物品挖掉准星瞄准的方块
   方块立即完成。
 - 目标在挖掘过程中变成别的方块、玩家走出交互距离、或服务器拒绝（保护区等）时 400。
 
+### `place`
+
+```
+place                # 把主手方块放到准星瞄准的位置
+```
+
+和按一次右键完全相同：只使用**主手**这一格，不搜索背包、不自动切快捷栏。目标必须是
+`BlockHitResult` 命中的方块；主手为空、主手不是方块、没瞄准方块、超出交互距离都直接 400。
+
+发送右键前会做一次客户端预检，尽量把失败原因说清楚：
+
+| 情况 | 响应里的原因 |
+|---|---|
+| 目标位置已有不可替换的方块 | `目标位置（x y z）被 石头 占据，无法替换。` |
+| 目标位置的碰撞箱被实体占据 | `目标位置（x y z）被 你（玩家名）/ 船 / 矿车 的碰撞箱占据。` |
+| 缺少支撑（火把、告示牌等） | `火把 不能放在（x y z）：缺少支撑方块。` |
+| 空间不足 / 朝向不满足 / 方块自身规则拒绝 | `无法在（x y z）放置 床：空间不足、朝向不满足，或该方块不允许放在这里。` |
+| 目标在世界边界外 / 超出高度限制 | 对应的 `世界边界外` / `超出世界高度限制` |
+| 方块在当前世界被禁用 | `方块 xxx 在当前世界未启用。` |
+| 主手物品冷却中 | `xxx 还在冷却中，暂时不能放置。` |
+| 点击被目标方块处理 | `点击被目标方块 箱子 处理了（可能打开了界面），没有放下 石头。` |
+
+原版没有为“为什么 `getStateForPlacement` 返回 null”提供具体原因码，所以“空间不足”和
+“朝向不满足”只能合并说明；被哪个方块/实体占据、缺支撑、边界/高度、禁用、冷却这些可以精确报告。
+预检通过后才发右键；如果点击被箱子、工作台等可交互方块抢走而没有放下方块，会返回 400 并
+把误开的界面关掉。
+
+`place` 是**同步**操作：响应基于客户端预测后的本地方块变化，不会等待服务器回执。服务器之后
+拒绝/回滚时，客户端会自行回滚，但已经返回的 200 不会被改写。
+
 ## 返回码
 
-请求体会执行在客户端主线程上；HTTP 工作线程等结果，所以响应一定描述**真正发生了什么**。
+请求体会执行在客户端主线程上；HTTP 工作线程等结果。`craft`/`eat`/`mine` 等异步任务会等到
+任务结束；`place` 按客户端预测立即返回，服务器回执/回滚不会改写响应。
 
 | 状态 | 含义 | 正文 |
 |---|---|---|
 | `200` | 成功 | 执行结果，纯文本，一行一条（如 `已合成 木棍 ×16`） |
-| `400` | 命令被拒绝 | 语法错误 / 原料不足 / 没打开对应界面 / 任务忙 / 主手没有可消耗物品 / 方块不可破坏 … 语法错误还带出错行和插入符 `^` |
+| `400` | 命令被拒绝 | 语法错误 / 原料不足 / 没打开对应界面 / 任务忙 / 主手没有可消耗物品 / 方块不可破坏 / 目标位置被占据或被碰撞箱挡住 … 语法错误还带出错行和插入符 `^` |
 | `404` | `/op` 下没有这个路径 | 提示 + 使用说明 |
 | `405` | 方法不允许 | `GET` 看说明，`POST` 执行命令（`OPTIONS` 返回 `204`） |
 | `409` | 游戏客户端还没启动 / 还没进入世界 | 说明原因 |
@@ -292,6 +325,19 @@ HTTP/1.1 400 Bad Request
 | 服务器拒绝或超时 | 400（10 tick 确认窗口后判断） |
 | 旁观模式 | 400 |
 
+`place`：
+
+| 情况 | 结果 |
+|---|---|
+| 主手为空 / 主手不是方块 | 400（`主手上没有可以放置的方块。` / `…不是方块，无法放置。`） |
+| 没瞄准方块 / 超出交互距离 | 400 |
+| 目标位置被不可替换方块占据 | 400，报告占据它的方块名和坐标 |
+| 目标位置被实体碰撞箱挡住（含玩家自己） | 400，报告实体名和坐标 |
+| 缺少支撑 / 空间不足 / 朝向不满足 | 400，对应“缺少支撑方块”或“空间不足/朝向不满足” |
+| 世界边界外 / 超出高度限制 / 方块禁用 / 冷却中 | 400，对应具体原因 |
+| 点击被箱子、工作台等可交互方块抢走 | 400，关闭误开的界面，不谎报放置成功 |
+| 旁观模式 / 任务忙 | 400 |
+
 ## 注意事项与局限
 
 * 配方必须是**客户端配方书里已知**的。原版里捡到材料就会解锁配方；如果服务端插件发物品时没有触发
@@ -305,7 +351,12 @@ HTTP/1.1 400 Bad Request
 * 严格的服务器反作弊可能不喜欢大数量命令产生的连续点击包（原版本身没有点击频率限制）。
 * `eat` 只操作主手那一格，不搜索背包、不自动补货；药水等带 `CONSUMABLE` 的物品和食物一样处理。
 * `mine` 只挖请求时准星指向的一个方块，不连锁、不换工具；目标变化和服务器拒绝都会 400。
-* `craft` / `eat` / `mine` 都是异步任务，同一时刻只允许一个，第二个请求立即 400。
+* `place` 只操作主手这一格，不搜索背包、不自动切快捷栏；它是一次普通右键，目标可交互时
+  （箱子、工作台等）交互优先，命令会返回 400 并关掉误开的界面。
+* `place` 会在客户端预检并尽量给出具体原因；原版没有提供“空间不足还是朝向不满足”的原因码，
+  这两类只能合并说明。服务器侧的保护/反作弊拒绝只能体现为之后客户端回滚，同步响应不会改写。
+* `craft` / `eat` / `mine` 都是异步任务，同一时刻只允许一个，第二个请求立即 400；`place`
+  是同步单 tick 操作，但不与正在运行的异步任务并行（同样返回 400 busy）。
 * 一次 HTTP 请求只跑一条命令；想要脚本化就连发几个请求（顺序由调用方保证）。
 
 ## 实现方式
@@ -314,7 +365,7 @@ HTTP/1.1 400 Bad Request
   自己不监听端口、不管退出（服务与退出处理都由 provider 负责）。
 * `OpEndpoint` 是 `/op` 的 `PathHandler`：`GET /op/` 返回说明，`POST /op/` 读请求体，
   用 `Minecraft.execute` 把命令丢到客户端（渲染）线程执行，然后等工作线程拿到结果再返回。
-* `OpCommands` 是一棵 Brigadier 命令树（`craft`/`inventory`/`furnace`/`chest`/`look`/`eat`/`mine`），
+* `OpCommands` 是一棵 Brigadier 命令树（`craft`/`inventory`/`furnace`/`chest`/`look`/`eat`/`mine`/`place`），
   数据源是 `OpCommandSource` 而不是聊天命令源：命令只往里面写文本，HTTP 线程读它拼响应。
   解析规则和老的 `/cmdop` 完全一致（物品 ID、`~` 角度、熔炉槽位、数量范围）。
 * 三个跨 tick 的任务由 `Jobs` 统一驱动（`CraftJob`/`EatJob`/`MineJob`），同一时刻只允许一个；
@@ -324,6 +375,9 @@ HTTP/1.1 400 Bad Request
   直到服务器完成消耗并把新堆叠同步回来。
 * `MineJob` 每 tick 调用 `continueDestroyBlock`；`MinecraftMixin` 在任务期间取消原版
   `continueAttack`，否则原版每 tick 都会发 ABORT 把挖掘进度清零。
+* `PlaceCommand` 先调用 `PlacementProbe`（复现 `BlockItem.place` 的检查顺序）给出详细失败原因，
+  再调用一次 `useItemOn`；通过 3×3×3 方块快照确认真的放下方块后才返回成功。
+  `BlockItemAccessor` 是只暴露 `getPlacementState`/`canPlace`/`mustSurvive` 的访问器 Mixin。
 * 所有 `Minecraft` 状态只在客户端线程上读写；HTTP 线程只碰线程安全的 `OpCommandSource`。
 
 ## 依赖与要求
@@ -347,7 +401,7 @@ Minecraft 26.3 已不再混淆且 Fabric 使用 Mojang 官方名，所以项目�
 
 ```bash
 ./gradlew build
-# -> build/libs/craftcmd-1.4.0.jar
+# -> build/libs/craftcmd-1.5.0.jar
 ```
 
 把本模组的 jar **和 MGHttpdProvider 的 jar（`httpdprovider-1.0.jar`，必需）** 一起放进
@@ -355,7 +409,7 @@ Minecraft 26.3 已不再混淆且 Fabric 使用 Mojang 官方名，所以项目�
 
 ```
 MGHttpdProvider listening on http://127.0.0.1:3420
-registered /op (Craft Command — 客户端容器操作 (合成/背包/熔炉/箱子/转向/食用/挖掘))
+registered /op (Craft Command — 客户端容器操作 (合成/背包/熔炉/箱子/转向/食用/挖掘/放置))
 ```
 
 ## 目录
@@ -374,6 +428,8 @@ src/main/java/com/craftcmd/
   LookCommand.java          look <yaw|pitch> <角度>
   EatCommand.java           eat [数量]
   MineCommand.java          mine
+  PlaceCommand.java         place
+  PlacementProbe.java       place 的客户端预检与详细失败原因
   CraftPlan.java            已校验的合成计划 (配方查找/材料模拟)
   CraftJob.java             每 tick 一步驱动合成
   EatJob.java               每 tick 一步驱动食用/饮用
@@ -388,6 +444,7 @@ src/main/java/com/craftcmd/
 src/main/java/com/craftcmd/mixin/
   MinecraftMixin.java       注入 Minecraft#tick 驱动 Jobs, 并在挖掘时取消 continueAttack
   MultiPlayerGameModeMixin.java  食用期间拦下原版的 releaseUsingItem
+  BlockItemAccessor.java    暴露 BlockItem 的 protected 放置检查给 PlacementProbe
 src/main/resources/
   craftcmd.mixins.json      Mixin 配置
   assets/craftcmd/lang/     中英文文案 (响应正文按客户端语言本地化)
@@ -401,6 +458,7 @@ craftcmd                    命令行包装脚本 (curl 的语法糖)
 26.3 上用 `craftcmd-1.4.0.jar` 实测过 `look`、`craft`、`eat` 与 `mine`（`look yaw 90`
 后 `/aif/info` 的 yaw 从 29.9 变为 90.0；`chat /give @s oak_log 4` 后 `craft oak_planks 4`
 成功产出 4 个木板；`eat 3` 消耗 3 个蜘蛛眼；`mine` 按手持物速度挖掉目标方块）。
+`place` 是 1.5.0 新增的，放入新 jar 后可按下面的示例自行验证。
 客户端进入世界后，直接 curl 即可：
 
 ```bash
@@ -411,6 +469,7 @@ curl http://127.0.0.1:3420/aif/info | grep yaw    # 确认转向生效 (Advanced
 curl -X POST --data-binary 'craft stick 4' http://127.0.0.1:3420/op/
 curl -X POST --data-binary 'eat 3' http://127.0.0.1:3420/op/          # 主手可消耗物品
 curl -X POST --data-binary 'mine' http://127.0.0.1:3420/op/          # 准星瞄准的方块
+curl -X POST --data-binary 'place' http://127.0.0.1:3420/op/         # 主手方块放到准星位置
 ```
 
 容器类命令需要先打开对应界面，可以用 mcctl（`/ctl`）代劳：给物品、放置方块、右键打开，例如
