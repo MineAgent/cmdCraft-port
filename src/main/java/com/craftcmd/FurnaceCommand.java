@@ -12,7 +12,7 @@ import com.mojang.brigadier.context.CommandContext;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.AbstractFurnaceMenu;
 import net.minecraft.world.inventory.Slot;
@@ -41,7 +41,7 @@ public final class FurnaceCommand {
 						.then(RequiredArgumentBuilder
 								.<OpCommandSource, FurnaceSlot>argument("slot", FurnaceSlotArgumentType.put())
 								.then(RequiredArgumentBuilder
-										.<OpCommandSource, Identifier>argument("item", ItemIdArgumentType.INSTANCE)
+										.<OpCommandSource, ResourceLocation>argument("item", ItemIdArgumentType.INSTANCE)
 										.executes(context -> put(context, 1))
 										.then(RequiredArgumentBuilder
 												.<OpCommandSource, Integer>argument("amount",
@@ -77,7 +77,7 @@ public final class FurnaceCommand {
 		}
 
 		FurnaceSlot slot = context.getArgument("slot", FurnaceSlot.class);
-		Identifier itemId = context.getArgument("item", Identifier.class);
+		ResourceLocation itemId = context.getArgument("item", ResourceLocation.class);
 		Item item = BuiltInRegistries.ITEM.getOptional(itemId).orElse(null);
 
 		if (item == null) {

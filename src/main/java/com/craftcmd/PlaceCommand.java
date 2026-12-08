@@ -19,11 +19,11 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * Builds the {@code place} command: performs one vanilla right click with the block item in the main
@@ -96,7 +96,7 @@ public final class PlaceCommand {
 			return 0;
 		}
 
-		if (!player.isWithinBlockInteractionRange(blockHit.getBlockPos(), 1.0D)) {
+		if (!withinReach(player, blockHit.getBlockPos())) {
 			source.sendError(Component.translatable("craftcmd.place.error.out_of_range"));
 			return 0;
 		}
@@ -110,14 +110,14 @@ public final class PlaceCommand {
 
 		BlockPos target = probe.target();
 		Map<BlockPos, BlockState> before = snapshot(client, target);
-		Screen beforeScreen = client.gui.screen();
-		SwingAnimation animation = held.getInteractAnimation();
+		Screen beforeScreen = client.screen;
 
 		InteractionResult result = client.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, blockHit);
 
-		if (result instanceof InteractionResult.Success success
-				&& success.swingSource() == InteractionResult.SwingSource.PREDICTED) {
-			player.swing(InteractionHand.MAIN_HAND, animation, false);
+		// 1.21.1 has no InteractionResult.Success: the enum only says whether the client should
+		// swing. A server-authoritative success is not available client side anyway.
+		if (result.shouldSwing()) {
+			player.swing(InteractionHand.MAIN_HAND);
 		}
 
 		BlockPos placed = findPlaced(client, before, blockItem.getBlock());
@@ -133,7 +133,7 @@ public final class PlaceCommand {
 
 		restoreScreen(client, beforeScreen);
 
-		if (result instanceof InteractionResult.Success) {
+		if (result.consumesAction()) {
 			BlockState clicked = client.level.getBlockState(blockHit.getBlockPos());
 			source.sendError(Component.translatable("craftcmd.place.error.interactive",
 					clicked.getBlock().getName(), blockItem.getBlock().getName()));
@@ -183,8 +183,14 @@ public final class PlaceCommand {
 	 * not place anything should not leave the player inside a GUI.
 	 */
 	private static void restoreScreen(Minecraft client, Screen before) {
-		if (client.gui.screen() != before) {
-			client.gui.setScreen(before);
+		if (client.screen != before) {
+			client.setScreen(before);
 		}
+	}
+
+	/** Distance check equivalent to the old {@code isWithinBlockInteractionRange(pos, 1.0)}. */
+	private static boolean withinReach(LocalPlayer player, BlockPos pos) {
+		double range = player.blockInteractionRange() + 1.0D;
+		return player.getEyePosition().distanceToSqr(Vec3.atCenterOf(pos)) <= range * range;
 	}
 }

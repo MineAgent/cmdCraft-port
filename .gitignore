@@ -3,7 +3,7 @@
 build/
 !gradle/wrapper/gradle-wrapper.jar
 
-# Loom / Minecraft dev runs
+# Minecraft dev runs
 run/
 *.log
 

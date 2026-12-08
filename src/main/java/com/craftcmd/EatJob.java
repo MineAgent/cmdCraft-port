@@ -11,9 +11,9 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.food.FoodProperties;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.ItemUseAnimation;
-import net.minecraft.world.item.component.Consumable;
+import net.minecraft.world.item.UseAnim;
 
 /**
  * Drives the {@code eat [amount]} command: consumes the item in the main hand a requested number of
@@ -30,7 +30,7 @@ import net.minecraft.world.item.component.Consumable;
  * ever touched, and only the requested amount is consumed.</p>
  */
 public final class EatJob {
-	/** Vanilla's default consume time, used when an item has no {@link Consumable} (should not happen). */
+	/** Vanilla's default consume time, used when an item reports no use duration. */
 	private static final int DEFAULT_CONSUME_TICKS = 32;
 	/** Extra ticks granted for the server to answer and sync the stack back. */
 	private static final int SLACK_TICKS = 100;
@@ -44,8 +44,8 @@ public final class EatJob {
 	private final Minecraft client;
 	private final OpCommandSource source;
 	private final ItemStack template;
-	private final Consumable consumable;
-	private final ItemUseAnimation animation;
+	private final UseAnim animation;
+	private int consumeTicks;
 	private final int requested;
 	private int eaten;
 	private int deadline;
@@ -61,8 +61,8 @@ public final class EatJob {
 		this.client = client;
 		this.source = source;
 		this.template = stack.copyWithCount(1);
-		this.consumable = stack.get(DataComponents.CONSUMABLE);
-		this.animation = this.consumable == null ? ItemUseAnimation.EAT : this.consumable.animation();
+		this.animation = stack.getUseAnimation();
+		this.consumeTicks = consumeTicks(client, stack);
 		this.requested = requested;
 		this.deadline = DEADLINE_TICKS;
 		this.stuckTicks = STUCK_TICKS;
@@ -162,7 +162,9 @@ public final class EatJob {
 
 		this.stuckTicks = STUCK_TICKS;
 
-		if (!this.consumable.canConsume(player, held)) {
+		FoodProperties food = held.get(DataComponents.FOOD);
+
+		if (food != null && !player.canEat(food.canAlwaysEat())) {
 			this.abort(Component.translatable("craftcmd.eat.error.full", this.template.getHoverName()));
 			return;
 		}
@@ -178,8 +180,8 @@ public final class EatJob {
 		this.elapsedTicks = 0;
 		this.snapshot = held.copy();
 		this.snapshotCount = held.getCount();
-		this.waitTicks = Math.max(this.consumable == null ? DEFAULT_CONSUME_TICKS : this.consumable.consumeTicks(),
-				20) + SLACK_TICKS;
+		this.consumeTicks = consumeTicks(this.client, held);
+		this.waitTicks = Math.max(this.consumeTicks, 20) + SLACK_TICKS;
 	}
 
 	/** One item counts as consumed when the main hand stack lost one or turned into another stack. */
@@ -197,12 +199,17 @@ public final class EatJob {
 	private boolean finishedWithInfiniteMaterials(LocalPlayer player) {
 		return player.hasInfiniteMaterials()
 				&& !player.isUsingItem()
-				&& this.elapsedTicks >= Math.max(this.consumable == null ? DEFAULT_CONSUME_TICKS
-						: this.consumable.consumeTicks() - 2, 1);
+				&& this.elapsedTicks >= Math.max(this.consumeTicks - 2, 1);
+	}
+
+	/** Vanilla use time in ticks for the held stack (food eat duration, potion drink time). */
+	private static int consumeTicks(Minecraft client, ItemStack stack) {
+		int ticks = client.player == null ? 0 : stack.getUseDuration(client.player);
+		return Math.max(DEFAULT_CONSUME_TICKS, ticks);
 	}
 
 	private void finish() {
-		String key = this.animation == ItemUseAnimation.DRINK ? "craftcmd.drink.done" : "craftcmd.eat.done";
+		String key = this.animation == UseAnim.DRINK ? "craftcmd.drink.done" : "craftcmd.eat.done";
 		this.source.sendFeedback(Component.translatable(key, this.template.getHoverName(), this.eaten));
 		CraftCmdMod.LOGGER.info("[craftcmd] consumed {} x{}", this.template.getItem(), this.eaten);
 		active = null;

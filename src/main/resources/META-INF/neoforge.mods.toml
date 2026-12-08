@@ -1,0 +1,36 @@
+modLoader = "javafml"
+loaderVersion = "${neoforge_loader_version_range}"
+license = "LGPL-3.0-only"
+
+[[mods]]
+modId = "${mod_id}"
+version = "${version}"
+displayName = "Craft Command"
+authors = "MineAgent"
+description = '''Client side operations under POST 127.0.0.1:3420/op mounted through MGHttpdProvider: craft, inventory, furnace, chest, look, eat, mine and place. Everything is driven through the vanilla screens and packets, so no server side mod is needed.'''
+displayURL = "https://github.com/MineAgent/cmdCraft"
+issueTrackerURL = "https://github.com/MineAgent/cmdCraft/issues"
+
+[[mixins]]
+config = "craftcmd.mixins.json"
+
+[[dependencies.${mod_id}]]
+modId = "neoforge"
+type = "required"
+versionRange = "[${neoforge_version},)"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.${mod_id}]]
+modId = "minecraft"
+type = "required"
+versionRange = "${minecraft_version_range}"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.${mod_id}]]
+modId = "httpdprovider"
+type = "required"
+versionRange = "[1.0,)"
+ordering = "NONE"
+side = "CLIENT"

@@ -13,10 +13,10 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.AbstractContainerMenu;
-import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 
@@ -24,7 +24,7 @@ import net.minecraft.world.item.ItemStack;
  * Builds the {@code inventory <item id> [1-9]} command: swaps a stack from the inventory with a
  * hotbar slot.
  *
- * <p>The swap itself is a single vanilla "number key" click ({@link ContainerInput#SWAP} with the hotbar
+ * <p>The swap itself is a single vanilla "number key" click ({@link ClickType#SWAP} with the hotbar
  * index as the button), so it is one packet and the server sees exactly what a player pressing 1-9 while
  * hovering a slot would do.
  */
@@ -36,7 +36,7 @@ public final class InventoryCommand {
 	public static LiteralArgumentBuilder<OpCommandSource> command() {
 		return LiteralArgumentBuilder.<OpCommandSource>literal("inventory")
 				.then(RequiredArgumentBuilder
-						.<OpCommandSource, Identifier>argument("item", ItemIdArgumentType.INSTANCE)
+						.<OpCommandSource, ResourceLocation>argument("item", ItemIdArgumentType.INSTANCE)
 						.executes(context -> swap(context, 1))
 						.then(RequiredArgumentBuilder
 								.<OpCommandSource, Integer>argument("slot",
@@ -62,7 +62,7 @@ public final class InventoryCommand {
 			return 0;
 		}
 
-		Identifier itemId = context.getArgument("item", Identifier.class);
+		ResourceLocation itemId = context.getArgument("item", ResourceLocation.class);
 		Item item = BuiltInRegistries.ITEM.getOptional(itemId).orElse(null);
 
 		if (item == null) {
@@ -101,7 +101,7 @@ public final class InventoryCommand {
 		ItemStack incoming = inventory.getItem(from).copy();
 		ItemStack outgoing = inventory.getItem(target).copy();
 
-		client.gameMode.handleContainerInput(menu.containerId, slots[from], target, ContainerInput.SWAP, player);
+		client.gameMode.handleInventoryMouseClick(menu.containerId, slots[from], target, ClickType.SWAP, player);
 
 		if (outgoing.isEmpty()) {
 			source.sendFeedback(Component.translatable("craftcmd.inventory.moved", incoming.getHoverName(),

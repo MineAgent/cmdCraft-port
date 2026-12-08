@@ -11,12 +11,13 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.protocol.game.ServerboundPunchPacket;
-import net.minecraft.resources.Identifier;
+import net.minecraft.network.protocol.game.ServerboundSwingPacket;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * Drives the {@code mine} command: destroys the block under the crosshair with the item that is
@@ -46,7 +47,7 @@ public final class MineJob {
 	private final BlockPos pos;
 	private final Direction face;
 	private final Block initialBlock;
-	private final Identifier blockId;
+	private final ResourceLocation blockId;
 	private int deadline;
 	private int confirmTicks = -1;
 
@@ -125,16 +126,25 @@ public final class MineJob {
 			return;
 		}
 
-		if (!player.isWithinBlockInteractionRange(this.pos, 1.0D)) {
+		if (!withinReach(player, this.pos)) {
 			this.abort(Component.translatable("craftcmd.mine.error.out_of_range"));
 			return;
 		}
 
 		this.client.gameMode.continueDestroyBlock(this.pos, this.face);
 
-		ItemStack hand = player.getMainHandItem();
-		player.swing(InteractionHand.MAIN_HAND, hand.getAttackAnimation(), false);
-		player.connection.send(ServerboundPunchPacket.INSTANCE);
+		player.swing(InteractionHand.MAIN_HAND);
+		player.connection.send(new ServerboundSwingPacket(InteractionHand.MAIN_HAND));
+	}
+
+	/**
+	 * 1.21.1 has no {@code isWithinBlockInteractionRange}; vanilla checks the distance from the eye
+	 * to the block centre against the player's block interaction range. The extra block of padding
+	 * matches the old call site.
+	 */
+	private static boolean withinReach(LocalPlayer player, BlockPos pos) {
+		double range = player.blockInteractionRange() + 1.0D;
+		return player.getEyePosition().distanceToSqr(Vec3.atCenterOf(pos)) <= range * range;
 	}
 
 	/** Expected breaking time for the held item, with slack, bounded so the HTTP request answers in time. */

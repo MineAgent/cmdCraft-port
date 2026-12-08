@@ -9,10 +9,14 @@ import java.util.Arrays;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.AbstractContainerMenu;
-import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.inventory.CraftingContainer;
+import net.minecraft.world.inventory.RecipeBookMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.crafting.CraftingInput;
+import net.minecraft.world.item.crafting.CraftingRecipe;
 
 /** Small helpers shared by the container driving commands. */
 public final class MenuSlots {
@@ -279,8 +283,29 @@ public final class MenuSlots {
 		return take;
 	}
 
+	/**
+	 * Maps each craft grid position (row major, container slot 0..width*height-1) to its menu slot
+	 * index. Works for both the 2×2 player inventory menu and the 3×3 crafting table menu, which
+	 * both extend {@link RecipeBookMenu} but do not share a getter for the crafting container.
+	 */
+	public static int[] craftingGridSlots(RecipeBookMenu<CraftingInput, CraftingRecipe> menu) {
+		int[] slots = new int[menu.getGridWidth() * menu.getGridHeight()];
+		Arrays.fill(slots, -1);
+
+		for (int i = 0; i < menu.slots.size(); i++) {
+			Slot slot = menu.slots.get(i);
+
+			if (slot.container instanceof CraftingContainer
+					&& slot.getContainerSlot() >= 0 && slot.getContainerSlot() < slots.length) {
+				slots[slot.getContainerSlot()] = i;
+			}
+		}
+
+		return slots;
+	}
+
 	/** One left (button 0) or right (button 1) click with the pickup input. */
 	public static void click(Minecraft client, AbstractContainerMenu menu, int slot, int button) {
-		client.gameMode.handleContainerInput(menu.containerId, slot, button, ContainerInput.PICKUP, client.player);
+		client.gameMode.handleInventoryMouseClick(menu.containerId, slot, button, ClickType.PICKUP, client.player);
 	}
 }

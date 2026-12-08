@@ -97,7 +97,7 @@ final class PlacementProbe {
 					target.getX(), target.getY(), target.getZ()));
 		}
 
-		if (player.getCooldowns().isOnCooldown(held)) {
+		if (player.getCooldowns().isOnCooldown(held.getItem())) {
 			return Result.fail(Component.translatable("craftcmd.place.error.cooldown",
 					blockItem.getBlock().getName()));
 		}
@@ -136,13 +136,13 @@ final class PlacementProbe {
 
 	/** Finds the entities whose collision boxes overlap the placement state, if any. */
 	private static Component blockers(ClientLevel level, BlockState state, BlockPos pos, LocalPlayer player) {
-		VoxelShape shape = state.getCollisionShape(level, pos, CollisionContext.placementContext(player));
+		VoxelShape shape = state.getCollisionShape(level, pos, CollisionContext.of(player));
 
 		if (shape.isEmpty()) {
 			return null;
 		}
 
-		VoxelShape moved = shape.move(pos);
+		VoxelShape moved = shape.move(pos.getX(), pos.getY(), pos.getZ());
 		List<String> names = new ArrayList<>();
 
 		for (Entity entity : level.getEntities((Entity) null, moved.bounds())) {

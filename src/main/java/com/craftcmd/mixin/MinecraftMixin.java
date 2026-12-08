@@ -17,9 +17,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * Drives the mod's multi-tick jobs and keeps vanilla input from cancelling them.
  *
  * <p>A craft job clicks real container slots and a mine job destroys a real block, so both have to
- * advance on the render thread and at most once per tick. The mod does not depend on Fabric API, so
- * instead of lifecycle events the client tick is injected directly at the end of {@code
- * Minecraft#tick}.</p>
+ * advance on the render thread and at most once per tick. Instead of a mod loader lifecycle event, the
+ * client tick is injected directly at the end of {@code Minecraft#tick}.</p>
  *
  * <p>{@code continueAttack} is cancelled while a {@link MineJob} runs: when the attack key is not
  * held, the vanilla path calls {@code MultiPlayerGameMode#stopDestroyBlock()} every tick, which would

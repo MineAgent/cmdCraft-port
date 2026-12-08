@@ -15,7 +15,7 @@ import net.minecraft.client.Minecraft;
  * share the same Minecraft state, so only one of them may run at a time; commands check
  * {@link #isBusy()} before they start a job.</p>
  *
- * <p>The tick is injected by {@code MinecraftMixin}, because the mod does not depend on Fabric API.</p>
+ * <p>The tick is injected by {@code MinecraftMixin}, so no extra event API is needed.</p>
  */
 public final class Jobs {
 	private Jobs() {

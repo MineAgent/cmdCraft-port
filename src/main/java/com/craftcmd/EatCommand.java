@@ -13,14 +13,16 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.food.FoodProperties;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.component.Consumable;
+import net.minecraft.world.item.UseAnim;
 
 /**
  * Builds the {@code eat [amount]} command: consumes the stack in the main hand.
  *
- * <p>Anything with a vanilla {@link Consumable} component counts, so this covers food, potions, milk
- * buckets, honey bottles, spider eyes and the like. Only the main hand stack is inspected and used —
+ * <p>Anything vanilla can eat or drink counts (a {@code FOOD} component or a drink animation), so
+ * this covers food, potions, milk buckets, honey bottles, spider eyes and the like. Only the main
+ * hand stack is inspected and used —
  * the rest of the inventory is never searched or touched, which is why a count larger than the held
  * stack is rejected up front.</p>
  *
@@ -80,9 +82,11 @@ public final class EatCommand {
 			return 0;
 		}
 
-		Consumable consumable = held.get(DataComponents.CONSUMABLE);
+		// 1.21.1 has no CONSUMABLE component: food carries FOOD, potions/milk/honey use a DRINK
+		// animation. Anything else (bow, brush, ...) is not a consumable and is rejected.
+		UseAnim animation = held.getUseAnimation();
 
-		if (consumable == null) {
+		if (animation != UseAnim.EAT && animation != UseAnim.DRINK) {
 			source.sendError(Component.translatable("craftcmd.eat.error.not_consumable", held.getHoverName()));
 			return 0;
 		}
@@ -93,7 +97,9 @@ public final class EatCommand {
 			return 0;
 		}
 
-		if (!consumable.canConsume(player, held)) {
+		FoodProperties food = held.get(DataComponents.FOOD);
+
+		if (food != null && !player.canEat(food.canAlwaysEat())) {
 			source.sendError(Component.translatable("craftcmd.eat.error.full", held.getHoverName()));
 			return 0;
 		}

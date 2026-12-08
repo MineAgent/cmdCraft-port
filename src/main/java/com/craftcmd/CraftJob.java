@@ -6,14 +6,15 @@
 package com.craftcmd;
 
 import java.util.Arrays;
-import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Inventory;
-import net.minecraft.world.inventory.AbstractCraftingMenu;
-import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.inventory.RecipeBookMenu;
 import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.crafting.CraftingInput;
+import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.ItemStack;
 
 /**
@@ -22,7 +23,7 @@ import net.minecraft.world.item.ItemStack;
  * <p>The crafting grid is filled with real container clicks ({@code PICKUP}) and the output slot is
  * harvested with {@code QUICK_MOVE}, exactly like a player would do it. The server stays fully
  * authoritative: the only thing the mod relies on is that the client prediction of a click is applied
- * locally, which is what {@code MultiPlayerGameMode#handleContainerInput} does.</p>
+ * locally, which is what {@code MultiPlayerGameMode#handleInventoryMouseClick} does.</p>
  *
  * <p>{@link #tick} is driven by {@code MinecraftMixin} (one step per client tick), and the job
  * completes its {@link OpCommandSource} when it finishes or gives up so the waiting HTTP request can
@@ -37,7 +38,7 @@ public final class CraftJob {
 	private final Minecraft client;
 	private final CraftPlan plan;
 	private final OpCommandSource source;
-	private final AbstractCraftingMenu menu;
+	private final RecipeBookMenu<CraftingInput, CraftingRecipe> menu;
 	private final int containerId;
 	private final int resultSlot;
 	private final int[] gridSlots;
@@ -46,20 +47,16 @@ public final class CraftJob {
 	private int resultWait;
 	private int deadline;
 
-	private CraftJob(Minecraft client, CraftPlan plan, OpCommandSource source, AbstractCraftingMenu menu) {
+	private CraftJob(Minecraft client, CraftPlan plan, OpCommandSource source,
+			RecipeBookMenu<CraftingInput, CraftingRecipe> menu) {
 		this.client = client;
 		this.plan = plan;
 		this.source = source;
 		this.menu = menu;
 		this.containerId = menu.containerId;
-		this.resultSlot = menu.slots.indexOf(menu.getResultSlot());
+		this.resultSlot = menu.getResultSlotIndex();
 
-		List<Slot> inputs = menu.getInputGridSlots();
-		this.gridSlots = new int[inputs.size()];
-
-		for (int i = 0; i < inputs.size(); i++) {
-			this.gridSlots[i] = menu.slots.indexOf(inputs.get(i));
-		}
+		this.gridSlots = MenuSlots.craftingGridSlots(menu);
 
 		this.inventorySlots = new int[CraftPlan.INVENTORY_SLOTS];
 		Arrays.fill(this.inventorySlots, -1);
@@ -84,7 +81,7 @@ public final class CraftJob {
 	}
 
 	public static void start(Minecraft client, CraftPlan plan, OpCommandSource source) {
-		active = new CraftJob(client, plan, source, (AbstractCraftingMenu) client.player.containerMenu);
+		active = new CraftJob(client, plan, source, craftMenu(client));
 		CraftCmdMod.LOGGER.info("[craftcmd] start {} x{} ({} crafts, {} ingredients per craft)", plan.itemId(),
 				plan.totalResultCount(), plan.crafts(), plan.positions().size());
 	}
@@ -161,7 +158,7 @@ public final class CraftJob {
 			return;
 		}
 
-		this.click(this.resultSlot, ContainerInput.QUICK_MOVE);
+		this.click(this.resultSlot, ClickType.QUICK_MOVE);
 		this.craftsLeft--;
 		this.resultWait = RESULT_WAIT_TICKS;
 
@@ -204,7 +201,7 @@ public final class CraftJob {
 			}
 
 			int sourceSlot = this.inventorySlots[inventoryIndex];
-			this.click(sourceSlot, 0, ContainerInput.PICKUP);
+			this.click(sourceSlot, 0, ClickType.PICKUP);
 			int carried = this.menu.getCarried().getCount();
 
 			if (carried <= 0) {
@@ -212,11 +209,11 @@ public final class CraftJob {
 			}
 
 			if (carried == 1) {
-				this.click(gridSlot, 0, ContainerInput.PICKUP);
+				this.click(gridSlot, 0, ClickType.PICKUP);
 			} else {
 				// Right click drops exactly one item, the rest goes back to where it came from.
-				this.click(gridSlot, 1, ContainerInput.PICKUP);
-				this.click(sourceSlot, 0, ContainerInput.PICKUP);
+				this.click(gridSlot, 1, ClickType.PICKUP);
+				this.click(sourceSlot, 0, ClickType.PICKUP);
 			}
 		}
 
@@ -287,7 +284,7 @@ public final class CraftJob {
 				continue;
 			}
 
-			this.click(this.inventorySlots[i], ContainerInput.PICKUP);
+			this.click(this.inventorySlots[i], ClickType.PICKUP);
 		}
 
 		return this.menu.getCarried().isEmpty();
@@ -327,16 +324,25 @@ public final class CraftJob {
 
 		for (int slot : this.gridSlots) {
 			if (!this.menu.getSlot(slot).getItem().isEmpty()) {
-				this.click(slot, ContainerInput.QUICK_MOVE);
+				this.click(slot, ClickType.QUICK_MOVE);
 			}
 		}
 	}
 
-	private void click(int slot, ContainerInput input) {
+	/** The open crafting menu, already checked by {@link CraftCommand}. */
+	private static RecipeBookMenu<CraftingInput, CraftingRecipe> craftMenu(Minecraft client) {
+		if (client.player.containerMenu instanceof net.minecraft.world.inventory.CraftingMenu craftingMenu) {
+			return craftingMenu;
+		}
+
+		return (net.minecraft.world.inventory.InventoryMenu) client.player.containerMenu;
+	}
+
+	private void click(int slot, ClickType input) {
 		this.click(slot, 0, input);
 	}
 
-	private void click(int slot, int button, ContainerInput input) {
-		this.client.gameMode.handleContainerInput(this.containerId, slot, button, input, this.client.player);
+	private void click(int slot, int button, ClickType input) {
+		this.client.gameMode.handleInventoryMouseClick(this.containerId, slot, button, input, this.client.player);
 	}
 }

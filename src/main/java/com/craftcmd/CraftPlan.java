@@ -12,28 +12,26 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.recipebook.RecipeCollection;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
-import net.minecraft.util.context.ContextMap;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Inventory;
-import net.minecraft.world.inventory.AbstractCraftingMenu;
+import net.minecraft.world.inventory.RecipeBookMenu;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.crafting.display.RecipeDisplay;
-import net.minecraft.world.item.crafting.display.RecipeDisplayEntry;
-import net.minecraft.world.item.crafting.display.RecipeDisplayId;
-import net.minecraft.world.item.crafting.display.ShapedCraftingRecipeDisplay;
-import net.minecraft.world.item.crafting.display.ShapelessCraftingRecipeDisplay;
-import net.minecraft.world.item.crafting.display.SlotDisplay;
-import net.minecraft.world.item.crafting.display.SlotDisplayContext;
+import net.minecraft.world.item.crafting.CraftingInput;
+import net.minecraft.world.item.crafting.CraftingRecipe;
+import net.minecraft.world.item.crafting.Ingredient;
+import net.minecraft.world.item.crafting.RecipeHolder;
+import net.minecraft.world.item.crafting.ShapedRecipe;
+import net.minecraft.world.item.crafting.ShapelessRecipe;
 
 /**
  * A fully validated crafting job: which grid positions have to be filled with which items, how many
  * times the recipe has to be crafted and which items the player has to own for it.
  *
- * <p>Everything is derived from the client side recipe book ({@link RecipeDisplay}) because modern
- * Minecraft no longer sends the full {@code Recipe} objects to the client. Every candidate plan is
- * simulated against a copy of the player's inventory before it is accepted, so a plan that cannot be
- * executed never reaches {@link CraftJob}.
+ * <p>Everything is derived from the client side recipe book (1.21.1 only sends
+ * {@link RecipeHolder}s, not full server data). Every candidate plan is simulated against a copy of
+ * the player's inventory before it is accepted, so a plan that cannot be executed never reaches
+ * {@link CraftJob}.</p>
  */
 public final class CraftPlan {
 	/** Main inventory + hotbar; armour and offhand slots are intentionally ignored. */
@@ -53,18 +51,18 @@ public final class CraftPlan {
 		}
 	}
 
-	private final Identifier itemId;
-	private final RecipeDisplayId displayId;
+	private final ResourceLocation itemId;
+	private final ResourceLocation recipeId;
 	private final ItemStack result;
 	private final int resultPerCraft;
 	private final int crafts;
 	private final int requestedAmount;
 	private final List<Position> positions;
 
-	private CraftPlan(Identifier itemId, RecipeDisplayId displayId, ItemStack result, int resultPerCraft, int crafts,
-			int requestedAmount, List<Position> positions) {
+	private CraftPlan(ResourceLocation itemId, ResourceLocation recipeId, ItemStack result, int resultPerCraft,
+			int crafts, int requestedAmount, List<Position> positions) {
 		this.itemId = itemId;
-		this.displayId = displayId;
+		this.recipeId = recipeId;
 		this.result = result;
 		this.resultPerCraft = resultPerCraft;
 		this.crafts = crafts;
@@ -72,12 +70,12 @@ public final class CraftPlan {
 		this.positions = List.copyOf(positions);
 	}
 
-	public Identifier itemId() {
+	public ResourceLocation itemId() {
 		return this.itemId;
 	}
 
-	public RecipeDisplayId displayId() {
-		return this.displayId;
+	public ResourceLocation recipeId() {
+		return this.recipeId;
 	}
 
 	/** Prototype of the crafted stack; its count is the amount produced by a single craft. */
@@ -127,8 +125,8 @@ public final class CraftPlan {
 	// plan building
 	// ------------------------------------------------------------------
 
-	public static CraftPlan build(Minecraft client, Identifier itemId, int requestedAmount, AbstractCraftingMenu menu)
-			throws Failure {
+	public static CraftPlan build(Minecraft client, ResourceLocation itemId, int requestedAmount,
+			RecipeBookMenu<CraftingInput, CraftingRecipe> menu) throws Failure {
 		if (client.player == null || client.level == null) {
 			throw new Failure(Component.translatable("craftcmd.error.not_ready"));
 		}
@@ -139,16 +137,7 @@ public final class CraftPlan {
 			throw new Failure(Component.translatable("craftcmd.error.unknown_item", itemId.toString()));
 		}
 
-		ContextMap context;
-
-		try {
-			context = SlotDisplayContext.fromLevel(client.level);
-		} catch (RuntimeException exception) {
-			CraftCmdMod.LOGGER.warn("[craftcmd] could not build a recipe context", exception);
-			throw new Failure(Component.translatable("craftcmd.error.not_ready"));
-		}
-
-		List<RecipeDisplayEntry> entries = collectEntries(client, item, context);
+		List<RecipeHolder<CraftingRecipe>> entries = collectEntries(client, item);
 
 		if (entries.isEmpty()) {
 			throw new Failure(Component.translatable("craftcmd.error.no_recipe", itemId.toString()));
@@ -157,9 +146,9 @@ public final class CraftPlan {
 		List<CraftPlan> candidates = new ArrayList<>();
 		Component lastFailure = null;
 
-		for (RecipeDisplayEntry entry : entries) {
+		for (RecipeHolder<CraftingRecipe> entry : entries) {
 			try {
-				candidates.add(fromEntry(client, menu, entry, context, requestedAmount, itemId));
+				candidates.add(fromEntry(client, menu, entry, requestedAmount, itemId));
 			} catch (Failure failure) {
 				lastFailure = failure.message;
 			}
@@ -174,46 +163,54 @@ public final class CraftPlan {
 		return candidates.get(0);
 	}
 
-	private static List<RecipeDisplayEntry> collectEntries(Minecraft client, Item item, ContextMap context) {
-		List<RecipeDisplayEntry> entries = new ArrayList<>();
+	/**
+	 * Collects the unlocked crafting recipes that produce {@code item}. The 1.21.1 client recipe book
+	 * exposes {@link RecipeHolder}s grouped in {@link RecipeCollection}s; only recipes the player has
+	 * actually unlocked are considered.
+	 */
+	private static List<RecipeHolder<CraftingRecipe>> collectEntries(Minecraft client, Item item) {
+		List<RecipeHolder<CraftingRecipe>> entries = new ArrayList<>();
+		var book = client.player.getRecipeBook();
 
-		for (RecipeCollection collection : client.player.getRecipeBook().getCollections()) {
-			for (RecipeDisplayEntry entry : collection.getRecipes()) {
-				RecipeDisplay display = entry.display();
-
-				if (!isCraftingDisplay(display)) {
+		for (RecipeCollection collection : book.getCollections()) {
+			for (RecipeHolder<?> holder : collection.getRecipes()) {
+				if (!book.contains(holder)) {
 					continue;
 				}
 
-				List<ItemStack> results;
+				if (!(holder.value() instanceof ShapedRecipe) && !(holder.value() instanceof ShapelessRecipe)) {
+					continue;
+				}
+
+				CraftingRecipe recipe = (CraftingRecipe) holder.value();
+				ItemStack result;
 
 				try {
-					results = display.result().resolveForStacks(context);
+					result = recipe.getResultItem(client.level.registryAccess());
 				} catch (RuntimeException exception) {
 					continue;
 				}
 
-				if (results.isEmpty() || !results.get(0).is(item)) {
+				if (result.isEmpty() || !result.is(item)) {
 					continue;
 				}
 
-				entries.add(entry);
+				entries.add(new RecipeHolder<>(holder.id(), recipe));
 			}
 		}
 
 		return entries;
 	}
 
-	private static CraftPlan fromEntry(Minecraft client, AbstractCraftingMenu menu, RecipeDisplayEntry entry,
-			ContextMap context, int requestedAmount, Identifier itemId) throws Failure {
-		RecipeDisplay display = entry.display();
-		List<ItemStack> results = display.result().resolveForStacks(context);
+	private static CraftPlan fromEntry(Minecraft client, RecipeBookMenu<CraftingInput, CraftingRecipe> menu,
+			RecipeHolder<CraftingRecipe> entry, int requestedAmount, ResourceLocation itemId) throws Failure {
+		CraftingRecipe recipe = entry.value();
+		ItemStack result = recipe.getResultItem(client.level.registryAccess()).copy();
 
-		if (results.isEmpty()) {
+		if (result.isEmpty()) {
 			throw new Failure(Component.translatable("craftcmd.error.unsupported", itemId.toString()));
 		}
 
-		ItemStack result = results.get(0).copy();
 		int resultPerCraft = Math.max(1, result.getCount());
 		result.setCount(resultPerCraft);
 		int crafts = Math.max(1, (requestedAmount + resultPerCraft - 1) / resultPerCraft);
@@ -222,29 +219,29 @@ public final class CraftPlan {
 		int gridHeight = menu.getGridHeight();
 		List<Position> positions = new ArrayList<>();
 
-		if (display instanceof ShapedCraftingRecipeDisplay shaped) {
-			int width = shaped.width();
-			int height = shaped.height();
+		if (recipe instanceof ShapedRecipe shaped) {
+			int width = shaped.getWidth();
+			int height = shaped.getHeight();
 
 			if (width > gridWidth || height > gridHeight) {
 				throw new Failure(Component.translatable("craftcmd.error.needs_table"));
 			}
 
-			List<SlotDisplay> ingredients = shaped.ingredients();
+			List<Ingredient> ingredients = shaped.getIngredients();
 
 			for (int i = 0; i < width * height && i < ingredients.size(); i++) {
-				SlotDisplay slot = ingredients.get(i);
+				Ingredient ingredient = ingredients.get(i);
 
-				if (slot instanceof SlotDisplay.Empty) {
+				if (ingredient.isEmpty()) {
 					continue;
 				}
 
 				int x = i % width;
 				int y = i / width;
-				positions.add(new Position(y * gridWidth + x, resolve(slot, context, itemId)));
+				positions.add(new Position(y * gridWidth + x, resolve(ingredient, itemId)));
 			}
-		} else if (display instanceof ShapelessCraftingRecipeDisplay shapeless) {
-			List<SlotDisplay> ingredients = shapeless.ingredients();
+		} else if (recipe instanceof ShapelessRecipe shapeless) {
+			List<Ingredient> ingredients = shapeless.getIngredients();
 
 			if (ingredients.size() > gridWidth * gridHeight) {
 				throw new Failure(Component.translatable("craftcmd.error.needs_table"));
@@ -252,12 +249,12 @@ public final class CraftPlan {
 
 			int index = 0;
 
-			for (SlotDisplay slot : ingredients) {
-				if (slot instanceof SlotDisplay.Empty) {
+			for (Ingredient ingredient : ingredients) {
+				if (ingredient.isEmpty()) {
 					continue;
 				}
 
-				positions.add(new Position(index++, resolve(slot, context, itemId)));
+				positions.add(new Position(index++, resolve(ingredient, itemId)));
 			}
 		} else {
 			throw new Failure(Component.translatable("craftcmd.error.unsupported", itemId.toString()));
@@ -285,20 +282,9 @@ public final class CraftPlan {
 		return new CraftPlan(itemId, entry.id(), result, resultPerCraft, crafts, requestedAmount, positions);
 	}
 
-	private static boolean isCraftingDisplay(RecipeDisplay display) {
-		return display instanceof ShapedCraftingRecipeDisplay || display instanceof ShapelessCraftingRecipeDisplay;
-	}
-
-	private static List<ItemStack> resolve(SlotDisplay display, ContextMap context, Identifier itemId) throws Failure {
-		List<ItemStack> stacks;
-
-		try {
-			stacks = display.resolveForStacks(context);
-		} catch (RuntimeException exception) {
-			throw new Failure(Component.translatable("craftcmd.error.unsupported", itemId.toString()));
-		}
-
-		List<ItemStack> usable = new ArrayList<>(stacks.size());
+	private static List<ItemStack> resolve(Ingredient ingredient, ResourceLocation itemId) throws Failure {
+		ItemStack[] stacks = ingredient.getItems();
+		List<ItemStack> usable = new ArrayList<>(stacks.length);
 
 		for (ItemStack stack : stacks) {
 			if (!stack.isEmpty()) {

@@ -11,9 +11,12 @@ import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
-import net.minecraft.world.inventory.AbstractCraftingMenu;
-import net.minecraft.world.inventory.Slot;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.inventory.CraftingMenu;
+import net.minecraft.world.inventory.InventoryMenu;
+import net.minecraft.world.inventory.RecipeBookMenu;
+import net.minecraft.world.item.crafting.CraftingInput;
+import net.minecraft.world.item.crafting.CraftingRecipe;
 
 /**
  * Builds the {@code craft <item id> [amount]} command: crafts from the materials the player carries
@@ -34,7 +37,7 @@ public final class CraftCommand {
 	public static LiteralArgumentBuilder<OpCommandSource> command() {
 		return LiteralArgumentBuilder.<OpCommandSource>literal("craft")
 				.then(RequiredArgumentBuilder
-						.<OpCommandSource, Identifier>argument("item", ItemIdArgumentType.INSTANCE)
+						.<OpCommandSource, ResourceLocation>argument("item", ItemIdArgumentType.INSTANCE)
 						.executes(context -> execute(context, 1))
 						.then(RequiredArgumentBuilder
 								.<OpCommandSource, Integer>argument("amount", IntegerArgumentType.integer(1, MAX_AMOUNT))
@@ -56,7 +59,13 @@ public final class CraftCommand {
 			return 0;
 		}
 
-		if (!(client.player.containerMenu instanceof AbstractCraftingMenu menu)) {
+		RecipeBookMenu<CraftingInput, CraftingRecipe> menu;
+
+		if (client.player.containerMenu instanceof CraftingMenu craftingMenu) {
+			menu = craftingMenu;
+		} else if (client.player.containerMenu instanceof InventoryMenu inventoryMenu) {
+			menu = inventoryMenu;
+		} else {
 			source.sendError(Component.translatable("craftcmd.error.no_menu"));
 			return 0;
 		}
@@ -66,14 +75,14 @@ public final class CraftCommand {
 			return 0;
 		}
 
-		for (Slot slot : menu.getInputGridSlots()) {
-			if (!slot.getItem().isEmpty()) {
+		for (int menuSlot : MenuSlots.craftingGridSlots(menu)) {
+			if (menuSlot >= 0 && !menu.getSlot(menuSlot).getItem().isEmpty()) {
 				source.sendError(Component.translatable("craftcmd.error.grid_not_empty"));
 				return 0;
 			}
 		}
 
-		Identifier itemId = context.getArgument("item", Identifier.class);
+		ResourceLocation itemId = context.getArgument("item", ResourceLocation.class);
 		CraftPlan plan;
 
 		try {

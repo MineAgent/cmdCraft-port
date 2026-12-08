@@ -6,7 +6,8 @@
 package com.craftcmd;
 
 import com.example.httpd.HttpdProvider;
-import net.fabricmc.api.ClientModInitializer;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.fml.common.Mod;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -25,12 +26,12 @@ import org.slf4j.LoggerFactory;
  * <p>The provider owns the HTTP server and the client-exit handling, so this entrypoint only
  * registers the {@code /op} prefix.</p>
  */
-public final class CraftCmdMod implements ClientModInitializer {
+@Mod(value = "craftcmd", dist = Dist.CLIENT)
+public final class CraftCmdMod {
 	public static final String MOD_ID = "craftcmd";
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
-	@Override
-	public void onInitializeClient() {
+	public CraftCmdMod() {
 		HttpdProvider.register(OpEndpoint.PREFIX, OpEndpoint.NAME, OpEndpoint.ENDPOINTS, new OpEndpoint());
 	}
 }

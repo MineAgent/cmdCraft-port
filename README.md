@@ -2,7 +2,7 @@
 
 [![License: LGPL-3.0-only](https://img.shields.io/badge/license-LGPL--3.0--only-blue.svg)](LICENSE)
 
-**Minecraft 26.3**（Fabric）客户端操作接口：把合成、快捷栏、熔炉、箱子、转向、食用、挖掘、放置这八件事，
+**Minecraft 1.21.1**（NeoForge）客户端操作接口：把合成、快捷栏、熔炉、箱子、转向、食用、挖掘、放置这八件事，
 挂在 **MGHttpdProvider** 的共享 HTTP 服务（`127.0.0.1:3420`）的 `/op` 前缀下，用
 **一条 POST 请求** 完成。
 
@@ -10,6 +10,10 @@
 POST :3420/op/     请求体 = 一条命令
 GET  :3420/op/     使用说明
 ```
+
+首个 NeoForge 版本（1.0.0），移植自 Fabric 1.5.0：<https://github.com/MineAgent/cmdCraft>。
+1.21.1 的客户端配方书、容器点击、食用判定和放置检查和 26.x 不同，下面的实现方式一节列出了
+逐类适配点。
 
 这是从 1.3.1 的客户端指令 `/cmdop` 改过来的：命令语法、校验规则、报错文案全部保留，
 只是入口从聊天栏换成了 HTTP。`GET http://127.0.0.1:3420/` 由 MGHttpdProvider 提供，
@@ -72,7 +76,8 @@ craft oak_planks 8                      # 1 原木 -> 4 木板，所以合 2 次
 工作方式：
 
 1. 把参数当**物品 ID** 解析，在客户端注册表里查；查不到立刻失败（返回 400）。
-2. 在**客户端配方书**里找产出该物品的合成配方（`RecipeDisplay`）。
+2. 在**客户端配方书**里找产出该物品的已解锁合成配方（1.21.1 的 `RecipeCollection` /
+   `RecipeHolder<CraftingRecipe>`；26.x 的 `RecipeDisplay` API 在 1.21.1 不存在）。
 3. 模拟整次操作：材料够不够每一次合成、产物放不放得下、配方放不放得进当前格子
    （背包里是 2×2，开着工作台是 3×3）。任何一项不满足都返回 400 并且**什么都不合**。
 4. 全部通过后才真正驱动合成格：用 `PICKUP` 放好一次合成的材料，对产物格 `QUICK_MOVE`。
@@ -164,8 +169,8 @@ eat 3                # 连续消耗 3 个
 `数量` 默认 `1`，范围 `1–2304`，但真正的上限是**主手这一格的堆叠数**：超过就直接 400，
 **不会去背包其它格子找，也不会自动切快捷栏**。
 
-“可以吃/喝”的判定是物品带原版 `CONSUMABLE` 组件，所以食物、药水、牛奶桶、蜂蜜瓶、蜘蛛眼、
-紫颂果等都支持。食物走 `EAT` 动画（响应“已食用”），药水/牛奶走 `DRINK` 动画（响应“已饮用”）。
+“可以吃/喝”的判定是物品带原版 `FOOD` 组件，或者使用动画是 `EAT`/`DRINK`；所以食物、药水、
+牛奶桶、蜂蜜瓶、蜘蛛眼、紫颂果等都支持。食物走 `EAT` 动画（响应“已食用”），药水/牛奶走 `DRINK` 动画（响应“已饮用”）。
 生存模式饱食度已满、或物品当前不能吃时直接 400。
 
 每个物品要等原版的消耗时间（通常 1.6 秒）；请求会一直等到吃完请求的数量才返回。吃到一半主手
@@ -307,7 +312,7 @@ HTTP/1.1 400 Bad Request
 | 情况 | 结果 |
 |---|---|
 | 主手为空 | 400（`主手上没有可以食用或饮用的物品。`） |
-| 主手物品没有 `CONSUMABLE` 组件 | 400（`…不能食用或饮用。`） |
+| 主手物品既没有 `FOOD` 组件，也不是 `EAT`/`DRINK` 动画 | 400（`…不能食用或饮用。`） |
 | 数量超过主手堆叠数 | 400，一个都不吃；不检查其它格子 |
 | 生存模式饱食度已满 | 400（`…饱食度已满…`） |
 | 已经在使用别的物品 | 400 |
@@ -349,7 +354,8 @@ HTTP/1.1 400 Bad Request
 * `furnace` / `chest` 需要对应界面开着：客户端不知道关闭的方块实体的内容，服务器也只接受当前打开容器
   的格子点击。
 * 严格的服务器反作弊可能不喜欢大数量命令产生的连续点击包（原版本身没有点击频率限制）。
-* `eat` 只操作主手那一格，不搜索背包、不自动补货；药水等带 `CONSUMABLE` 的物品和食物一样处理。
+* `eat` 只操作主手那一格，不搜索背包、不自动补货；1.21.1 没有 `CONSUMABLE` 组件，模组按
+  `FOOD` 组件 + `EAT`/`DRINK` 使用动画判断，药水、牛奶桶等和食物一样处理。
 * `mine` 只挖请求时准星指向的一个方块，不连锁、不换工具；目标变化和服务器拒绝都会 400。
 * `place` 只操作主手这一格，不搜索背包、不自动切快捷栏；它是一次普通右键，目标可交互时
   （箱子、工作台等）交互优先，命令会返回 400 并关掉误开的界面。
@@ -370,7 +376,15 @@ HTTP/1.1 400 Bad Request
   解析规则和老的 `/cmdop` 完全一致（物品 ID、`~` 角度、熔炉槽位、数量范围）。
 * 三个跨 tick 的任务由 `Jobs` 统一驱动（`CraftJob`/`EatJob`/`MineJob`），同一时刻只允许一个；
   结束时调用 `OpCommandSource#complete()` 唤醒 HTTP 线程。每 tick 的驱动点是对
-  `Minecraft#tick` 的 Mixin（`MinecraftMixin`），所以本模组**不需要 Fabric API**。
+  `Minecraft#tick` 的 Mixin（`MinecraftMixin`），所以本模组既不需要 Fabric API，也不需要
+  NeoForge 的 tick 事件。
+* `CraftPlan` 只接受 1.21.1 客户端配方书里的成型/无序合成配方：用
+  `RecipeCollection#getRecipes()` / `RecipeBook#contains` 取已解锁配方，再用
+  `ShapedRecipe#getIngredients`、`ShapelessRecipe#getIngredients` 和
+  `Recipe#getResultItem(RegistryAccess)` 做材料模拟。1.21.2+ 的 `RecipeDisplay` / `SlotDisplay`
+  在 1.21.1 不存在。
+* 容器点击使用 1.21.1 的 `MultiPlayerGameMode#handleInventoryMouseClick(..., ClickType, ...)`
+  （26.x 的 `handleContainerInput` / `ContainerInput` 已改名）。
 * `EatJob` 发出原版 `useItem` 后，靠 `MultiPlayerGameModeMixin` 拦下原版“松开右键”的取消包，
   直到服务器完成消耗并把新堆叠同步回来。
 * `MineJob` 每 tick 调用 `continueDestroyBlock`；`MinecraftMixin` 在任务期间取消原版
@@ -378,33 +392,42 @@ HTTP/1.1 400 Bad Request
 * `PlaceCommand` 先调用 `PlacementProbe`（复现 `BlockItem.place` 的检查顺序）给出详细失败原因，
   再调用一次 `useItemOn`；通过 3×3×3 方块快照确认真的放下方块后才返回成功。
   `BlockItemAccessor` 是只暴露 `getPlacementState`/`canPlace`/`mustSurvive` 的访问器 Mixin。
+* Mixin 目标已按 1.21.1 官方名核对：`Minecraft#tick()V`、`Minecraft#continueAttack(Z)V`、
+  `MultiPlayerGameMode#releaseUsingItem(Player)V` 都存在；`BlockItem` 的
+  `getPlacementState`/`canPlace`/`mustSurvive` 在 1.21.1 仍是 protected，适合用 `@Invoker`。
+  本模组没有注入 `Screen`/`AbstractContainerScreen`/`Slot`，界面状态通过 `Minecraft#screen`
+  和菜单 API 访问。
 * 所有 `Minecraft` 状态只在客户端线程上读写；HTTP 线程只碰线程安全的 `OpCommandSource`。
 
 ## 依赖与要求
 
 | | |
 |---|---|
-| Minecraft | 26.3 |
-| Fabric Loader | ≥ 0.19.5 |
-| Java | ≥ 25 |
-| Fabric API | **不需要** |
+| Minecraft | 1.21.1 |
+| NeoForge | 21.1.268（构建/运行） |
+| Java | ≥ 21 |
+| Fabric API | **不需要**（也没有 Fabric API 依赖） |
 | MGHttpdProvider | ≥ 1.0（**必需**，`/op` 挂在它的 3420 服务上） |
 
-Minecraft 26.3 已不再混淆且 Fabric 使用 Mojang 官方名，所以项目不配 mappings，直接编译
-`com.mojang:minecraft:26.3`（Loom `1.17-SNAPSHOT`，见 `gradle.properties`）。
+构建使用 **Gradle 9.2.0 + ModDevGradle 2.0.141 + JDK 21 toolchain**（foojay 解析器），
+由 ModDevGradle 拉取 NeoForge 21.1.268 并生成 1.21.1 的官方名（Mojang mappings）编译 classpath，
+项目不手写 mappings（见 `gradle.properties` / `settings.gradle`）。
 
 ## 构建 / 安装
 
-编译依赖 MGHttpdProvider 的 API jar（`libs/httpdprovider-1.0.jar`，已在仓库里）。重新生成它：
+编译依赖 MGHttpdProvider 的 API jar（`libs/httpdprovider-1.0.0.jar`，已在仓库里）。重新生成它：
 在 [HttpdProvider 仓库](https://github.com/MineAgent/HttpdProvider) 跑 `./gradlew build`，把
-`build/libs/httpdprovider-1.0.jar` 复制到本仓库的 `libs/`。它是 `compileOnly`，不会被打进本模组的 jar。
+`build/libs/httpdprovider-1.0.0.jar` 复制到本仓库的 `libs/`。它是 `compileOnly`，不会被打进本模组的 jar。
 
 ```bash
 ./gradlew build
-# -> build/libs/craftcmd-1.5.0.jar
+# -> build/libs/craftcmd-1.0.0.jar
 ```
 
-把本模组的 jar **和 MGHttpdProvider 的 jar（`httpdprovider-1.0.jar`，必需）** 一起放进
+第一次构建要由 ModDevGradle 下载并反编译 1.21.1 / NeoForge（NeoForm），会慢很多；之后走缓存。
+构建/运行时不需要 Fabric Loader，也不需要 Fabric API。
+
+把本模组的 jar **和 MGHttpdProvider 的 jar（`httpdprovider-1.0.0.jar`，必需）** 一起放进
 `.minecraft/mods/`。启动后日志里会有：
 
 ```
@@ -416,7 +439,7 @@ registered /op (Craft Command — 客户端容器操作 (合成/背包/熔炉/�
 
 ```
 src/main/java/com/craftcmd/
-  CraftCmdMod.java          Fabric 客户端入口, 把 /op 注册到 MGHttpdProvider
+  CraftCmdMod.java          NeoForge @Mod 客户端入口, 把 /op 注册到 MGHttpdProvider
   OpEndpoint.java           /op 前缀下的 endpoint (GET 说明 / POST 执行)
   OpCommands.java           Brigadier 命令树 + 派发到客户端线程
   OpCommandSource.java      单次请求的反馈收集与完成信号 (线程安全)
@@ -446,19 +469,20 @@ src/main/java/com/craftcmd/mixin/
   MultiPlayerGameModeMixin.java  食用期间拦下原版的 releaseUsingItem
   BlockItemAccessor.java    暴露 BlockItem 的 protected 放置检查给 PlacementProbe
 src/main/resources/
-  craftcmd.mixins.json      Mixin 配置
+  META-INF/neoforge.mods.toml  NeoForge 模组元数据 (modId=craftcmd, CLIENT 依赖)
+  craftcmd.mixins.json      Mixin 配置 (JAVA_21, client 列表)
   assets/craftcmd/lang/     中英文文案 (响应正文按客户端语言本地化)
-libs/httpdprovider-1.0.jar  MGHttpdProvider 的 API (编译用, compileOnly)
+libs/httpdprovider-1.0.0.jar  MGHttpdProvider 的 API (编译用, compileOnly)
 craftcmd                    命令行包装脚本 (curl 的语法糖)
 ```
 
 ## 调试
 
 跑单人测试世界（不需要服务端）：用一个加载了本模组、启用了作弊的单人存档进游戏即可。
-26.3 上用 `craftcmd-1.4.0.jar` 实测过 `look`、`craft`、`eat` 与 `mine`（`look yaw 90`
-后 `/aif/info` 的 yaw 从 29.9 变为 90.0；`chat /give @s oak_log 4` 后 `craft oak_planks 4`
-成功产出 4 个木板；`eat 3` 消耗 3 个蜘蛛眼；`mine` 按手持物速度挖掉目标方块）。
-`place` 是 1.5.0 新增的，放入新 jar 后可按下面的示例自行验证。
+1.0.0 的 NeoForge 端只做了 1.21.1 API 的静态编译检查，还没有实机跑过；放入 jar 后建议先按
+下面的 `look` / `craft` / `eat` / `mine` / `place` 顺序逐项验证（`place` 的预检依赖
+`BlockItemAccessor`、`CollisionContext` 和 1.21.1 的 `InteractionResult`，是最需要实机确认的一项）。
+上游 Fabric 1.5.0（Minecraft 26.3）验证过 `look`、`craft`、`eat`、`mine`，本移植保持相同的语法和文本语义。
 客户端进入世界后，直接 curl 即可：
 
 ```bash
@@ -480,10 +504,11 @@ curl -X POST --data-binary 'mouse right' http://127.0.0.1:3420/ctl/      # 对�
 curl -X POST --data-binary 'chest put minecraft:oak_log 8' http://127.0.0.1:3420/op/
 ```
 
-共享服务的退出处理在 MGHttpdProvider 里（它守候渲染线程，客户端退出后停服务并结束 JVM，
-避免 post-main 看门狗写崩溃报告）。注意：装了 Baritone 时，它的非 daemon worker 线程仍可能触发
-post-main 看门狗，正常退出也会写一份 `Client shutdown from post-main` 崩溃报告并以 248 退出；
-这是 Baritone 与 provider 1.2.x 的已知现象，与 `/op` 无关。
+共享服务的退出处理在 MGHttpdProvider 里：它守候渲染线程，客户端退出后停掉自己的 HTTP 服务；
+**不调用 `System.exit`**，也不替别的模组结束 JVM。1.21.1 的 `Minecraft#destroy()` 会直接
+`System.exit(0)`，provider 的 shutdown hook 仍会停掉 HTTP 服务并释放 3420 端口；这个路径下
+`ClientExitWatcher` 的 “client exited” 日志可能来不及打印（log4j 已在关闭），验收看退出码、端口和
+`crash-reports/` 即可。这与 `/op` 无关。
 
 ## 许可证
 
