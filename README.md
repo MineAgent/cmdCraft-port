@@ -2,7 +2,7 @@
 
 [![License: LGPL-3.0-only](https://img.shields.io/badge/license-LGPL--3.0--only-blue.svg)](LICENSE)
 
-**Minecraft 1.21.1**（NeoForge）客户端操作接口：把合成、快捷栏、熔炉、箱子、转向、食用、挖掘、放置这八件事，
+**Minecraft 1.21.1**（NeoForge）客户端操作接口：把合成、快捷栏、熔炉、箱子、转向、食用、挖掘、放置、交互这九件事，
 挂在 **MGHttpdProvider** 的共享 HTTP 服务（`127.0.0.1:3420`）的 `/op` 前缀下，用
 **一条 POST 请求** 完成。
 
@@ -11,7 +11,8 @@ POST :3420/op/     请求体 = 一条命令
 GET  :3420/op/     使用说明
 ```
 
-首个 NeoForge 版本（1.0.0），移植自 Fabric 1.5.0：<https://github.com/MineAgent/cmdCraft>。
+NeoForge 端 1.0.0 移植自 Fabric 1.5.0，1.1.0 同步 Fabric 1.6.0 的 `interact` 命令：
+<https://github.com/MineAgent/cmdCraft>。
 1.21.1 的客户端配方书、容器点击、食用判定和放置检查和 26.x 不同，下面的实现方式一节列出了
 逐类适配点。
 
@@ -28,6 +29,11 @@ curl -X POST --data-binary 'chest get minecraft:iron_ingot 16' http://127.0.0.1:
 curl -X POST --data-binary 'eat 3'                            http://127.0.0.1:3420/op/
 curl -X POST --data-binary 'mine'                             http://127.0.0.1:3420/op/
 curl -X POST --data-binary 'place'                            http://127.0.0.1:3420/op/
+curl -X POST --data-binary 'interact list'                    http://127.0.0.1:3420/op/
+curl -X POST --data-binary 'interact list 48'                 http://127.0.0.1:3420/op/
+curl -X POST --data-binary 'interact 1'                       http://127.0.0.1:3420/op/
+curl -X POST --data-binary 'interact block 120 64 -3'         http://127.0.0.1:3420/op/
+curl -X POST --data-binary 'interact entity 42'               http://127.0.0.1:3420/op/
 curl http://127.0.0.1:3420/op/                                # 使用说明
 ```
 
@@ -57,6 +63,10 @@ craft stick 16
 | `eat [数量]` | 吃掉/喝掉主手上的可消耗物品 |
 | `mine` | 用当前手持物品挖掉准星瞄准的方块 |
 | `place` | 把主手上的方块放到准星瞄准的位置 |
+| `interact [list] [半径]` | 列出附近可右键的目标，半径默认 15、最大 48 |
+| `interact <序号>` | 与最近一次 list 半径下重新扫描的第 N 个目标交互 |
+| `interact block <x> <y> <z>` | 与指定整数坐标上的可右键方块交互 |
+| `interact entity <实体id>` | 与列表里 `id=...` 指定的实体交互 |
 
 物品 ID 是命名空间 ID，省略命名空间时默认 `minecraft`：`craft crafting_table` 与
 `craft minecraft:crafting_table` 等价。
@@ -226,10 +236,104 @@ place                # 把主手方块放到准星瞄准的位置
 `place` 是**同步**操作：响应基于客户端预测后的本地方块变化，不会等待服务器回执。服务器之后
 拒绝/回滚时，客户端会自行回滚，但已经返回的 200 不会被改写。
 
+### `interact [list] [半径]`
+
+```
+interact                 # 等价 interact list，半径 15
+interact list            # 同上
+interact list 48         # 扫描 48 格
+```
+
+列出玩家附近可右键的目标。半径默认 **15**，最大 **48**；不限于熔炉/箱子/村民/床，任何
+“有原版右键处理函数”的方块或实体都会列入。
+
+```text
+附近 15 格内共 5 个可右键目标（按距离从近到远）：
+#1 block minecraft:furnace（120, 64, -3）距离 2.83
+#2 entity minecraft:villager[farmer,2] id=42（122, 64, -1）距离 3.10
+#3 block minecraft:oak_door（118, 64, -3）距离 4.05
+#4 entity minecraft:armor_stand id=57（119, 64, -6）距离 6.20
+#5 block minecraft:barrel（121, 64, -3）距离 7.02
+```
+
+- 每行包含：序号、`block`/`entity`、注册名（实体还带 `id=数字实体ID`，村民额外显示
+  `[职业,等级]`）、**整数方块坐标**、**与玩家的距离**。
+- 距离是玩家眼睛到方块轮廓形状中心或实体碰撞箱中心的直线距离，保留 2 位小数；列表按距离升序。
+- 整数坐标：方块就是该方块位置；实体是它当前所在的方块位置。
+- 扫描半径按球形计算（欧氏距离），不是立方体。
+- 双箱只列左半、床只列头部件、双格门只列下半；用坐标交互时两半都可用。
+- 最多显示最近的 **256** 条，超出时提示“只显示最近的 N 个，实际共 M 个”。
+- 没有目标时返回 200 和空列表提示。
+- `list` 只读、不发包，界面开着时也能用；只有真正右键的 `interact <序号|block|entity>`
+  才要求先关闭当前界面。
+
+“可右键”的判定是启发式的，因为原版没有这样的布尔标记：
+
+- 方块：类继承链上重写了 `useWithoutItem` 或 `useItemOn`（门、按钮、拉杆、工作台、铁砧、
+  附魔台、告示牌、容器等都会命中）。纯物品触发的行为（锄头耕地、铁轨上放矿车、打火石点
+  TNT 等）方块类本身不处理，不会列入。
+- 实体：`Mob` 子类重写了 `mobInteract`（村民、动物、马等），或非 `Mob` 实体重写了
+  `interact`/`interactAt`（盔甲架只重写 `interactAt`；物品展示框、船、矿车等重写 `interact`）。
+  名字牌、拴绳、桶等纯物品交互不保证列出。
+- 玩家、旁观、死亡/已移除、不可拾取的实体不算目标。
+
+### `interact <序号>`
+
+```
+interact 3               # 与最近一次 list 半径下重新扫描的第 3 个目标交互
+```
+
+序号从 1 开始，每次请求都会**按最近一次 `interact list` 的半径重新扫描**；从未调用过 list
+时按 15 格。列表头部会打印本次半径，所以 `interact list 48` 之后可以直接 `interact 7`。
+
+### `interact block <x> <y> <z>`
+
+```
+interact block 120 64 -3        # 右键该坐标上的可右键方块
+```
+
+坐标必须是整数；该位置不是可右键方块时返回 400。双箱/床/门的任意一半都可以指定。
+
+### `interact entity <实体id>`
+
+```
+interact entity 42              # 右键 id=42 的实体
+```
+
+实体 id 来自列表里的 `id=...`。实体不存在、已移除或不可右键时返回 400。
+
+### 交互如何判定“能不能点到”
+
+命令先转向目标，然后调用原版准星命中函数。1.21.1 没有
+`LocalPlayer#raycastHitResult`，这里用 public 的 `GameRenderer#pick`（每 tick 更新
+`Minecraft#hitResult` 的同一个函数）：
+
+1. 目标必须在方块/实体各自的交互距离内（原版 reach，方块和实体上限不同）。
+2. 原版准星必须真的命中这个目标：中间有别的方块挡住、或前面有实体抢走准星，都不算。
+3. 命中后才把该 `BlockHitResult` / `EntityHitResult` 交给 `useItemOn` / `interact`，发出普通
+   客户端右键包。
+
+只用**主手当前物品**，和玩家自己右键相同。失败原因会尽量具体：
+
+| 情况 | 响应里的原因 |
+|---|---|
+| 目标在扫描半径内但超出 reach | `目标 xxx（x, y, z）距离 4.80 格，超出交互距离（上限 4.50 格）。` |
+| 目标被方块/实体遮挡 | `按照原版准星判定没有点到 xxx（可能被遮挡或超出距离），未发送右键。` |
+| 坐标上没有可右键方块 | `坐标（x, y, z）上没有可右键的目标。` |
+| 实体 id 不存在/不可右键 | `实体 id 42 不存在，或它不是可右键的目标。` |
+| 已打开界面 | `请先关闭当前界面再交互。` |
+| 潜行中 | `请先取消潜行（Shift）再交互。` |
+| 正在使用物品 | `正在使用物品，请先停止。` |
+| 目标拒绝 | `目标 xxx 拒绝了这次右键。` |
+
+交互是**同步单 tick**操作：发完右键就返回，容器/交易界面由服务器异步打开。若紧接着要执行
+`chest` / `furnace`，请先等界面出现。服务器之后拒绝/回滚不会改写已经返回的 200，和 `place`
+一样。
+
 ## 返回码
 
 请求体会执行在客户端主线程上；HTTP 工作线程等结果。`craft`/`eat`/`mine` 等异步任务会等到
-任务结束；`place` 按客户端预测立即返回，服务器回执/回滚不会改写响应。
+任务结束；`place` 和 `interact` 按客户端预测立即返回，服务器回执/回滚不会改写响应。
 
 | 状态 | 含义 | 正文 |
 |---|---|---|
@@ -343,6 +447,24 @@ HTTP/1.1 400 Bad Request
 | 点击被箱子、工作台等可交互方块抢走 | 400，关闭误开的界面，不谎报放置成功 |
 | 旁观模式 / 任务忙 | 400 |
 
+`interact`：
+
+| 情况 | 结果 |
+|---|---|
+| 半径不在 1–48 | 400（语法错误） |
+| 附近没有目标 | list 返回 200 + 空列表提示 |
+| 序号超出当前半径的结果数 | 400，正文给出半径和总数 |
+| 坐标上不是可右键方块 | 400（`坐标（x, y, z）上没有可右键的目标。`） |
+| 实体 id 不存在 / 已移除 / 不可右键 | 400 |
+| 目标在扫描半径内但超出原版 reach | 400，正文给出实际距离和上限 |
+| 原版准星命中别的方块/实体（被遮挡、被抢） | 400，不发送右键 |
+| 已打开界面 | 400（`请先关闭当前界面再交互。`） |
+| 潜行中 | 400（`请先取消潜行（Shift）再交互。`） |
+| 正在使用物品 | 400（`正在使用物品，请先停止。`） |
+| 旁观模式 / 任务忙 | 400 |
+| 目标拒绝（`Fail`/`Pass`） | 400 |
+| 服务器后续拒绝/回滚 | 同步响应无法感知，和 `place` 一样以客户端预测为准 |
+
 ## 注意事项与局限
 
 * 配方必须是**客户端配方书里已知**的。原版里捡到材料就会解锁配方；如果服务端插件发物品时没有触发
@@ -361,8 +483,18 @@ HTTP/1.1 400 Bad Request
   （箱子、工作台等）交互优先，命令会返回 400 并关掉误开的界面。
 * `place` 会在客户端预检并尽量给出具体原因；原版没有提供“空间不足还是朝向不满足”的原因码，
   这两类只能合并说明。服务器侧的保护/反作弊拒绝只能体现为之后客户端回滚，同步响应不会改写。
+* `interact` 的“可右键”是启发式判定：方块类要重写 `useWithoutItem`/`useItemOn`，实体类要重写
+  `interact`/`interactAt`/`mobInteract`。纯物品触发行为（锄头耕地、铁轨上放矿车、打火石点 TNT、名字牌等）
+  不会列出。
+* `interact` 的扫描半径（最大 48）和交互距离不是一回事：列表里可以有 15/48 格外的目标，但右键
+  仍受原版 reach 限制；“能不能点到”完全按原版准星 `GameRenderer#pick` 判定，被遮挡或被前面实体
+  抢走都会 400。
+* `interact <序号>` 按最近一次 `interact list` 的半径重新扫描；需要稳定指定时用坐标或实体 id。
+* `interact list 48` 会遍历较大的球形区域；它只在显式请求时发生，可能造成一次短暂的客户端卡顿。
+* `interact` 只用主手，不自动换物品、不自动走近，也不等待服务器打开容器/交易界面；紧接着的
+  `chest`/`furnace` 请等界面出现再发。
 * `craft` / `eat` / `mine` 都是异步任务，同一时刻只允许一个，第二个请求立即 400；`place`
-  是同步单 tick 操作，但不与正在运行的异步任务并行（同样返回 400 busy）。
+  和 `interact` 是同步单 tick 操作，但不与正在运行的异步任务并行（同样返回 400 busy）。
 * 一次 HTTP 请求只跑一条命令；想要脚本化就连发几个请求（顺序由调用方保证）。
 
 ## 实现方式
@@ -371,7 +503,7 @@ HTTP/1.1 400 Bad Request
   自己不监听端口、不管退出（服务与退出处理都由 provider 负责）。
 * `OpEndpoint` 是 `/op` 的 `PathHandler`：`GET /op/` 返回说明，`POST /op/` 读请求体，
   用 `Minecraft.execute` 把命令丢到客户端（渲染）线程执行，然后等工作线程拿到结果再返回。
-* `OpCommands` 是一棵 Brigadier 命令树（`craft`/`inventory`/`furnace`/`chest`/`look`/`eat`/`mine`/`place`），
+* `OpCommands` 是一棵 Brigadier 命令树（`craft`/`inventory`/`furnace`/`chest`/`look`/`eat`/`mine`/`place`/`interact`），
   数据源是 `OpCommandSource` 而不是聊天命令源：命令只往里面写文本，HTTP 线程读它拼响应。
   解析规则和老的 `/cmdop` 完全一致（物品 ID、`~` 角度、熔炉槽位、数量范围）。
 * 三个跨 tick 的任务由 `Jobs` 统一驱动（`CraftJob`/`EatJob`/`MineJob`），同一时刻只允许一个；
@@ -392,6 +524,13 @@ HTTP/1.1 400 Bad Request
 * `PlaceCommand` 先调用 `PlacementProbe`（复现 `BlockItem.place` 的检查顺序）给出详细失败原因，
   再调用一次 `useItemOn`；通过 3×3×3 方块快照确认真的放下方块后才返回成功。
   `BlockItemAccessor` 是只暴露 `getPlacementState`/`canPlace`/`mustSurvive` 的访问器 Mixin。
+* `InteractCommand` / `InteractScan` / `RightClickable` 负责通用交互：扫描附近方块和实体，
+  用类继承链上是否重写 `useWithoutItem`/`useItemOn`/`interact`/`interactAt`/`mobInteract`
+  判断“可右键”；交互前转向目标并调用原版 `GameRenderer#pick`（1.21.1 没有
+  `LocalPlayer#raycastHitResult`），只有准星真的命中目标才把 hit result 交给
+  `MultiPlayerGameMode#useItemOn` / `#interact(Player, Entity, InteractionHand)`。扫描半径默认
+  15、最大 48，结果按距离排序并限制显示 256 条。1.21.1 的 `InteractionResult` 是枚举，
+  成功按 `consumesAction()` 判断、摆动按 `shouldSwing()`，没有 `InteractionResult.Success`。
 * Mixin 目标已按 1.21.1 官方名核对：`Minecraft#tick()V`、`Minecraft#continueAttack(Z)V`、
   `MultiPlayerGameMode#releaseUsingItem(Player)V` 都存在；`BlockItem` 的
   `getPlacementState`/`canPlace`/`mustSurvive` 在 1.21.1 仍是 protected，适合用 `@Invoker`。
@@ -421,7 +560,7 @@ HTTP/1.1 400 Bad Request
 
 ```bash
 ./gradlew build
-# -> build/libs/craftcmd-1.0.0.jar
+# -> build/libs/craftcmd-1.1.0.jar
 ```
 
 第一次构建要由 ModDevGradle 下载并反编译 1.21.1 / NeoForge（NeoForm），会慢很多；之后走缓存。
@@ -432,7 +571,7 @@ HTTP/1.1 400 Bad Request
 
 ```
 MGHttpdProvider listening on http://127.0.0.1:3420
-registered /op (Craft Command — 客户端容器操作 (合成/背包/熔炉/箱子/转向/食用/挖掘/放置))
+registered /op (Craft Command — 客户端容器操作 (合成/背包/熔炉/箱子/转向/食用/挖掘/放置/交互))
 ```
 
 ## 目录
@@ -453,6 +592,10 @@ src/main/java/com/craftcmd/
   MineCommand.java          mine
   PlaceCommand.java         place
   PlacementProbe.java       place 的客户端预检与详细失败原因
+  InteractCommand.java      interact [list] [半径] / interact <序号|block|entity>
+  InteractScan.java         附近可右键方块/实体的扫描与解析
+  InteractTarget.java       一个可右键目标 (坐标/距离/显示名/实体)
+  RightClickable.java       按类继承链判断方块/实体是否有原版右键处理
   CraftPlan.java            已校验的合成计划 (配方查找/材料模拟)
   CraftJob.java             每 tick 一步驱动合成
   EatJob.java               每 tick 一步驱动食用/饮用
@@ -479,10 +622,19 @@ craftcmd                    命令行包装脚本 (curl 的语法糖)
 ## 调试
 
 跑单人测试世界（不需要服务端）：用一个加载了本模组、启用了作弊的单人存档进游戏即可。
-1.0.0 的 NeoForge 端只做了 1.21.1 API 的静态编译检查，还没有实机跑过；放入 jar 后建议先按
-下面的 `look` / `craft` / `eat` / `mine` / `place` 顺序逐项验证（`place` 的预检依赖
-`BlockItemAccessor`、`CollisionContext` 和 1.21.1 的 `InteractionResult`，是最需要实机确认的一项）。
-上游 Fabric 1.5.0（Minecraft 26.3）验证过 `look`、`craft`、`eat`、`mine`，本移植保持相同的语法和文本语义。
+1.1.0 已在 1.21.1 + NeoForge 21.1.268 实机验证（Xvfb + llvmpipe 无头客户端，基础模组
+`httpdprovider` + `mcctl`）：
+
+- `interact list` / `interact list 48` / `interact <序号>` / `interact block` / `interact entity`
+  都能列出并右键附近的箱子、木桶和村民（村民带 `[职业,等级]`，实测从 `[none,1]` 变成
+  `[fisherman,1]`）；`craft`、`look`、`inventory`、`place` 无回归。
+- 400 分支逐项验证：超方块 reach（9.13 > 4.50）、超实体 reach（10.12 > 3.00）、准星被墙挡住、
+  坐标上没有可右键方块、未知实体 id、半径 0（Brigadier 语法错误）、序号越界（正文给出当前半径与
+  总数，`interact list 48` 之后序号按 48 格扫描）、界面开着、潜行中、任务忙。
+- 退出码 0、`3420` 释放、`crash-reports/` 不新增。
+
+上游 Fabric 1.6.0（Minecraft 26.3）验证过 `look`、`craft`、`eat`、`mine`、`place`、`interact`，
+本移植保持相同的语法和文本语义。
 客户端进入世界后，直接 curl 即可：
 
 ```bash
@@ -494,6 +646,11 @@ curl -X POST --data-binary 'craft stick 4' http://127.0.0.1:3420/op/
 curl -X POST --data-binary 'eat 3' http://127.0.0.1:3420/op/          # 主手可消耗物品
 curl -X POST --data-binary 'mine' http://127.0.0.1:3420/op/          # 准星瞄准的方块
 curl -X POST --data-binary 'place' http://127.0.0.1:3420/op/         # 主手方块放到准星位置
+curl -X POST --data-binary 'interact list' http://127.0.0.1:3420/op/ # 附近可右键目标
+curl -X POST --data-binary 'interact list 48' http://127.0.0.1:3420/op/
+curl -X POST --data-binary 'interact 1' http://127.0.0.1:3420/op/    # 右键列表第 1 个
+curl -X POST --data-binary 'interact block 120 64 -3' http://127.0.0.1:3420/op/
+curl -X POST --data-binary 'interact entity 42' http://127.0.0.1:3420/op/
 ```
 
 容器类命令需要先打开对应界面，可以用 mcctl（`/ctl`）代劳：给物品、放置方块、右键打开，例如
